@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { font-family: 'Georgia', serif; background: transparent; padding: 10px; margin: 0; color: #2e1a05; }
+  .station-card { 
+    background: #fff; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.15); 
+    max-width: 500px; margin: auto; border: 3px solid #1b5e20; overflow: hidden;
+  }
+  .header { background: #1b5e20; color: #e8d2a6; padding: 20px; text-align: center; }
+  .content { padding: 25px; background: #fdfaf1; }
+  .control-group { margin-bottom: 20px; }
+  label { display: block; font-weight: bold; font-size: 0.9em; color: #1b5e20; margin-bottom: 8px; text-transform: uppercase; }
+  select, input[type="range"] { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #ccc; font-size: 1em; }
+  
+  .val-display { display: flex; justify-content: space-between; font-weight: bold; color: #2e7d32; font-family: monospace; margin-bottom: 5px; }
+  .btn-play { 
+    width: 100%; padding: 18px; background: #1b5e20; color: white; border: none; 
+    border-radius: 10px; font-size: 1.2em; font-weight: bold; cursor: pointer; transition: 0.2s;
+    touch-action: manipulation;
+  }
+  .btn-play.playing { background: #d32f2f; }
+  
+  .info-text { font-size: 0.75em; color: #555; font-style: italic; margin-top: 15px; text-align: center; line-height: 1.4; min-height: 40px; }
+</style>
+</head>
+<body>
+
+<div class="station-card">
+  <div class="header">
+    <h2 style="margin:0">🥁 Bodhrán Rhythm Station</h2>
+    <small>Slainte Session & Training</small>
+  </div>
+
+  <div class="content">
+    <div class="control-group">
+      <label>Välj Rytm:</label>
+      <select id="rhythmSelect" onchange="applyPreset()">
+        <option value="slipjig98">Slip Jig - 9/8</option>
+        <option value="hornpipe100">Hornpipe - Swung Feel</option>
+        <option value="slide128">Slide - 12/8</option>
+        <option value="polka24">Polka - 2/4</option>
+        <option value="reel50">Reel - 4/4 (Slow)</option>
+        <option value="jig125">Jig - 6/8</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <div class="val-display"><span>Tempo</span><span id="bpmText">110 BPM</span></div>
+      <input type="range" id="bpm" min="30" max="220" value="110" oninput="updateBPM(this.value)">
+    </div>
+
+    <div class="control-group">
+      <div class="val-display"><span>Volym</span><span id="volText">75%</span></div>
+      <input type="range" id="volume" min="0" max="100" value="75" oninput="updateVol(this.value)">
+    </div>
+
+    <button id="playBtn" class="btn-play" onclick="togglePlay()">STARTA RYTM</button>
+    
+    <div id="infoBox" class="info-text">
+      Slip Jig: 9/8-takt. Tänk "galloping, galloping, galloping".
+    </div>
+  </div>
+</div>
+
+<script>
+  let audioCtx = null;
+  let isPlaying = false;
+  let nextTime = 0;
+  let currentStep = 0;
+  let timer = null;
+  let masterGain = null;
+
+  function updateBPM(v) { document.getElementById('bpmText').innerText = v + " BPM"; }
+  function updateVol(v) { 
+    document.getElementById('volText').innerText = v + "%";
+    if(masterGain) masterGain.gain.value = v / 100;
+  }
+
+  function applyPreset() {
+    const type = document.getElementById('rhythmSelect').value;
+    const bpmInput = document.getElementById('bpm');
+    const info = document.getElementById('infoBox');
+    
+    if (type === 'slipjig98') {
+      bpmInput.value = 110;
+      info.innerText = "Slip Jig: 9 slag i 3 grupper. Betonar 1, 4 och 7.";
+    } else if (type === 'hornpipe100') {
+      bpmInput.value = 100;
+      info.innerText = "Hornpipe: Swung feel (lång-kort).";
+    } else if (type === 'slide128') {
+      bpmInput.value = 115;
+      info.innerText = "Slide: Flytande 12/8-takt.";
+    } else if (type === 'polka24') {
+      bpmInput.value = 75;
+      info.innerText = "Polka: Livlig 2/4-takt.";
+    } else if (type === 'reel50') {
+      bpmInput.value = 50;
+      info.innerText = "Reel: Öva precision i långsamt tempo.";
+    } else if (type === 'jig125') {
+      bpmInput.value = 125;
+      info.innerText = "Jig: 6/8-takt (galloping, galloping).";
+    }
+    updateBPM(bpmInput.value);
+  }
+
+  function playSound(time, isAccent, pitch = 85) {
+    const osc = audioCtx.createOscillator();
+    const env = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isAccent ? pitch : pitch + 60, time);
+    osc.frequency.exponentialRampToValueAtTime(40, time + 0.08);
+    env.gain.setValueAtTime(isAccent ? 0.75 : 0.25, time);
+    env.gain.exponentialRampToValueAtTime(0.01, time + 0.08);
+    osc.connect(env);
+    env.connect(masterGain);
+    osc.start(time);
+    osc.stop(time + 0.08);
+  }
+
+  function scheduler() {
+    while (nextTime < audioCtx.currentTime + 0.1) {
+      const type = document.getElementById('rhythmSelect').value;
+      const bpm = document.getElementById('bpm').value;
+      let secondsPerBeat = 60.0 / bpm;
+      
+      if (type === 'slipjig98') {
+        let isAccent = (currentStep === 0 || currentStep === 3 || currentStep === 6);
+        playSound(nextTime, isAccent, 85);
+        nextTime += (secondsPerBeat / 3);
+        currentStep = (currentStep + 1) % 9;
+      } else if (type.includes('hornpipe')) {
+        let isDownstroke = (currentStep % 2 === 0);
+        playSound(nextTime, isDownstroke, 85);
+        nextTime += isDownstroke ? (secondsPerBeat * 0.66) / 2 : (secondsPerBeat * 0.34) / 2;
+        currentStep = (currentStep + 1) % 8;
+      } else if (type === 'slide128') {
+        playSound(nextTime, (currentStep % 3 === 0));
+        nextTime += (secondsPerBeat / 3);
+        currentStep = (currentStep + 1) % 12;
+      } else if (type === 'jig125') {
+        playSound(nextTime, (currentStep % 3 === 0));
+        nextTime += (secondsPerBeat / 3);
+        currentStep = (currentStep + 1) % 6;
+      } else {
+        playSound(nextTime, (currentStep % 2 === 0));
+        nextTime += (secondsPerBeat / 4);
+        currentStep = (currentStep + 1) % 8;
+      }
+    }
+    timer = setTimeout(scheduler, 25);
+  }
+
+  function togglePlay() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain();
+      masterGain.connect(audioCtx.destination);
+    }
+    isPlaying = !isPlaying;
+    const btn = document.getElementById('playBtn');
+    if (isPlaying) {
+      btn.innerText = "STOPPA"; btn.classList.add('playing');
+      nextTime = audioCtx.currentTime; scheduler();
+    } else {
+      btn.innerText = "STARTA RYTM"; btn.classList.remove('playing');
+      clearTimeout(timer);
+    }
+  }
+</script>
+</body>
+</html>
